@@ -1,5 +1,20 @@
 @import "tailwindcss";
 
+/* Which keyboard the play screen shows. Decided by input, not just width:
+   phones and tablets (touch is the main pointer) and narrow windows get the
+   tappable keyboard; mouse-and-keyboard screens get the keyboard picture.
+   Keep in sync with TAP_QUERY in app/play/page.tsx. */
+@custom-variant tap {
+  @media (max-width: 767.98px), (pointer: coarse) {
+    @slot;
+  }
+}
+@custom-variant keys {
+  @media (min-width: 768px) and (not (pointer: coarse)) {
+    @slot;
+  }
+}
+
 :root {
   --background: #ffffff;
   --foreground: #171717;

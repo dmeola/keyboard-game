@@ -63,16 +63,10 @@ export default function CameraFilter({
     const video = videoRef.current;
     const letter = activeLetterRef.current;
 
-    if (!canvas || !video || video.readyState < 2) {
-      drawLoopRef.current = requestAnimationFrame(paintFrame);
-      return;
-    }
+    if (!canvas || !video || video.readyState < 2) return;
 
     const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      drawLoopRef.current = requestAnimationFrame(paintFrame);
-      return;
-    }
+    if (!ctx) return;
 
     const w = video.videoWidth || 640;
     const h = video.videoHeight || 480;
@@ -111,15 +105,17 @@ export default function CameraFilter({
         drawEmojiFilter(ctx, letter, w, h);
       }
     }
-
-    drawLoopRef.current = requestAnimationFrame(paintFrame);
   }, [canvasRef, videoRef, detect]);
 
   // Start/stop paint loop based on running state
   useEffect(() => {
     if (isRunning) {
       startedAtRef.current = performance.now();
-      drawLoopRef.current = requestAnimationFrame(paintFrame);
+      const tick = () => {
+        paintFrame();
+        drawLoopRef.current = requestAnimationFrame(tick);
+      };
+      drawLoopRef.current = requestAnimationFrame(tick);
     }
     return () => {
       if (drawLoopRef.current !== null) {
