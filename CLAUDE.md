@@ -86,6 +86,8 @@ Rules for filters:
 
 Tailwind CSS v4. Custom child-friendly color tokens defined in `app/globals.css`: `coral`, `sunny`, `sky`, `grass`, `purple`, `orange`. Use these tokens instead of arbitrary hex values.
 
+Which keyboard the play screen shows depends on input, not width alone: the `tap:` variant (narrow windows or a touch screen) shows the tappable A–Z keyboard, the `keys:` variant (wide screen with a mouse) shows the keyboard picture. Both are defined in `globals.css`; keep `TAP_QUERY` in `app/play/page.tsx` in sync. The play page fits exactly one screen height (`h-dvh`) and never scrolls.
+
 Framer Motion is used throughout for animations. Always respect `prefers-reduced-motion` — follow the pattern already established in `globals.css` for any new animated components.
 
 ## What does NOT exist (don't add without being asked)

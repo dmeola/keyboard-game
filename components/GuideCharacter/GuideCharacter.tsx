@@ -28,6 +28,8 @@ interface GuideCharacterProps {
   size?: number;
   /** Optional brand color for the owl. Defaults to 'sky'. */
   theme?: keyof typeof OWL_THEMES;
+  /** Put the speech bubble beside Pip instead of above (saves height on phones) */
+  horizontal?: boolean;
 }
 
 /* ── Per-key personalized messages ──────────────────────────────────────── */
@@ -210,7 +212,7 @@ function useOwlStyles() {
 }
 
 /* ── Component ─────────────────────────────────────────────────────────────── */
-export default function GuideCharacter({ expression, message, size = 120, theme = 'sky' }: GuideCharacterProps) {
+export default function GuideCharacter({ expression, message, size = 120, theme = 'sky', horizontal = false }: GuideCharacterProps) {
   useOwlStyles();
   const t = OWL_THEMES[theme] ?? OWL_THEMES.sky;
   const cfg = eyeConfig(expression);
@@ -235,11 +237,14 @@ export default function GuideCharacter({ expression, message, size = 120, theme 
   }, []);
 
   return (
-    <div className="flex flex-col items-center select-none" style={{ minWidth: size }}>
+    <div
+      className={`flex items-center select-none ${horizontal ? 'flex-row-reverse gap-3' : 'flex-col'}`}
+      style={{ minWidth: size }}
+    >
       {/* Speech bubble — grows with Pip so it stays readable on big screens */}
       <motion.div
-        className="relative mb-2 bg-white rounded-2xl shadow-lg border-2 border-sky-200 px-3 py-2"
-        style={{ maxWidth: Math.max(200, size * 1.9) }}
+        className={`relative bg-white rounded-2xl shadow-lg border-2 border-sky-200 px-3 py-2 ${horizontal ? 'min-w-0' : 'mb-2'}`}
+        style={{ maxWidth: horizontal ? 260 : Math.max(200, size * 1.9) }}
         initial={{ opacity: 0, scale: 0.8, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         key={message}
@@ -254,12 +259,23 @@ export default function GuideCharacter({ expression, message, size = 120, theme 
         >
           {message}
         </p>
-        <div className="absolute left-1/2 -translate-x-1/2 w-0 h-0" style={{ bottom: '-10px', borderLeft: '8px solid transparent', borderRight: '8px solid transparent', borderTop: '10px solid #bae6fd' }} />
-        <div className="absolute left-1/2 -translate-x-1/2 w-0 h-0" style={{ bottom: '-8px', borderLeft: '7px solid transparent', borderRight: '7px solid transparent', borderTop: '9px solid white' }} />
+        {horizontal ? (
+          <>
+            {/* Tail points left, at Pip */}
+            <div className="absolute top-1/2 -translate-y-1/2 w-0 h-0" style={{ left: '-10px', borderTop: '8px solid transparent', borderBottom: '8px solid transparent', borderRight: '10px solid #bae6fd' }} />
+            <div className="absolute top-1/2 -translate-y-1/2 w-0 h-0" style={{ left: '-8px', borderTop: '7px solid transparent', borderBottom: '7px solid transparent', borderRight: '9px solid white' }} />
+          </>
+        ) : (
+          <>
+            <div className="absolute left-1/2 -translate-x-1/2 w-0 h-0" style={{ bottom: '-10px', borderLeft: '8px solid transparent', borderRight: '8px solid transparent', borderTop: '10px solid #bae6fd' }} />
+            <div className="absolute left-1/2 -translate-x-1/2 w-0 h-0" style={{ bottom: '-8px', borderLeft: '7px solid transparent', borderRight: '7px solid transparent', borderTop: '9px solid white' }} />
+          </>
+        )}
       </motion.div>
 
       {/* Pip — decorative; the speech bubble carries the accessible message */}
       <svg
+        className="shrink-0"
         viewBox="0 0 240 250"
         width={size}
         height={size * 1.04}

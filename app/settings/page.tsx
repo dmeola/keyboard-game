@@ -1,12 +1,12 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { motion } from 'framer-motion';
 import Link from 'next/link';
 import { getKeyData, clearSession, getMasteryLevel } from '@/lib/sessionStore';
 import type { MasteryLevel } from '@/lib/sessionStore';
 import { letterData } from '@/lib/letterData';
-import { numberData } from '@/lib/numberData';
 import type { GameMode } from '@/lib/gameContext';
 
 const MASTERY_COLORS: Record<MasteryLevel, string> = {
@@ -48,20 +48,15 @@ function KeyTile({ label, mastery, pressCount }: KeyTileProps) {
 
 const FOCUS_KEY = 'keyjr_focus';
 
-export default function SettingsPage() {
-  const [keyData, setKeyData] = useState<Record<string, { pressCount: number; lastSeenAt: number }>>({});
-  const [mode, setMode] = useState<GameMode>('explorer');
-  const [focusMode, setFocusMode] = useState(false);
+/* Everything here comes from localStorage, so render it in the browser only
+   (see the export at the bottom) and read the saved values up front. */
+function SettingsContent() {
+  const [keyData, setKeyData] = useState<Record<string, { pressCount: number; lastSeenAt: number }>>(getKeyData);
+  const [mode, setMode] = useState<GameMode>(() => (localStorage.getItem('keyjr_mode') as GameMode | null) ?? 'explorer');
+  const [focusMode, setFocusMode] = useState(() => localStorage.getItem(FOCUS_KEY) === 'true');
   const [confirmClear, setConfirmClear] = useState(false);
   const [cleared, setCleared] = useState(false);
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    setKeyData(getKeyData());
-    const saved = localStorage.getItem('keyjr_mode') as GameMode | null;
-    if (saved) setMode(saved);
-    setFocusMode(localStorage.getItem(FOCUS_KEY) === 'true');
-  }, []);
 
   // Move focus to the confirm button when confirmation state opens
   useEffect(() => {
@@ -127,7 +122,7 @@ export default function SettingsPage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
         >
-          <h2 className="font-heading font-bold text-xl text-gray-700 mb-3">Today's Summary</h2>
+          <h2 className="font-heading font-bold text-xl text-gray-700 mb-3">Today&apos;s Summary</h2>
           <div className="flex flex-wrap gap-4">
             <div className="flex flex-col items-center bg-sky-50 rounded-xl px-4 py-3 min-w-[80px]">
               <span className="font-heading font-bold text-2xl text-sky-700">{learnedLetters.length}</span>
@@ -270,7 +265,7 @@ export default function SettingsPage() {
         >
           <h2 className="font-heading font-bold text-xl text-gray-700 mb-1">Focus Mode</h2>
           <p className="font-heading text-gray-600 text-sm mb-4" id="focus-desc">
-            Enters fullscreen on the first key press and hides the Home link so the child can't easily navigate away. Press Escape to exit.
+            Enters fullscreen on the first key press and hides the Home link so the child can&apos;t easily navigate away. Press Escape to exit. On iPhone, which has no fullscreen, add KeyJr to the Home Screen (Share → Add to Home Screen) to hide the browser bars. The Home button always needs a press-and-hold.
           </p>
           <motion.button
             className={`w-full font-heading font-semibold rounded-xl py-3 px-4 border-2 transition-colors ${
@@ -343,3 +338,5 @@ export default function SettingsPage() {
     </main>
   );
 }
+
+export default dynamic(() => Promise.resolve(SettingsContent), { ssr: false });

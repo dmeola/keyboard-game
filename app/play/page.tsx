@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState, useCallback, useRef, Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useEffect, useState, useCallback, useRef, useSyncExternalStore, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import type { LetterEntry, NumberEntry } from '@/lib/types';
 import { letterData } from '@/lib/letterData';
 import { numberData } from '@/lib/numberData';
@@ -42,53 +43,88 @@ import type { WordEntry } from '@/lib/wordData';
 /* ── Camera filter integration point ─────────────────────────── */
 let CameraFilterComponent: React.ComponentType<{ activeLetter: string | null; isActive?: boolean }> | null = null;
 
-/* ── Confetti particle for Quest mode celebrations ────────────── */
-const CONFETTI_COLORS = ['#FF6B63', '#29B6F6', '#FDD835', '#4CAF50', '#AB47BC'];
+/* ── Media queries as React state ─────────────────────────────── */
+/** Touch screens and narrow windows get the tappable keyboard (same rule as the
+    `tap` variant in globals.css) */
+const TAP_QUERY = '(max-width: 767.98px), (pointer: coarse)';
+const WIDE_QUERY = '(min-width: 768px)';
 
-interface Particle {
-  id: number;
-  x: number;
-  y: number;
-  color: string;
-  angle: number;
-  size: number;
+function useMediaQuery(query: string, serverValue: boolean): boolean {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const mq = window.matchMedia(query);
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    },
+    [query]
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => window.matchMedia(query).matches,
+    () => serverValue
+  );
 }
 
-function Confetti({ active }: { active: boolean }) {
-  const [particles, setParticles] = useState<Particle[]>([]);
+function subscribeResize(onChange: () => void) {
+  window.addEventListener('resize', onChange);
+  return () => window.removeEventListener('resize', onChange);
+}
 
-  useEffect(() => {
-    if (!active) { setParticles([]); return; }
-    const p: Particle[] = Array.from({ length: 30 }, (_, i) => ({
-      id: i,
-      x: 30 + Math.random() * 40,
-      y: 50,
-      color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-      angle: Math.random() * 360,
-      size: 6 + Math.random() * 10,
-    }));
-    setParticles(p);
-    const t = setTimeout(() => setParticles([]), 2000);
-    return () => clearTimeout(t);
-  }, [active]);
+/** Pip grows with the window on wide screens; small and beside his bubble on phones */
+function usePipLayout(): { size: number; wide: boolean } {
+  const wide = useMediaQuery(WIDE_QUERY, true);
+  const height = useSyncExternalStore(subscribeResize, () => window.innerHeight, () => 800);
+  if (!wide) return { size: 64, wide };
+  const min = height < 600 ? 56 : 96; // landscape phones are short
+  return { size: Math.round(Math.min(210, Math.max(min, height * 0.17))), wide };
+}
 
+const noSubscribe = () => () => {};
+function useFullscreenSupported(): boolean {
+  return useSyncExternalStore(noSubscribe, () => !!document.fullscreenEnabled, () => false);
+}
+
+/* ── Confetti for Quest / Spell celebrations ──────────────────── */
+const CONFETTI_COLORS = ['#FF6B63', '#29B6F6', '#FDD835', '#4CAF50', '#AB47BC'];
+const CONFETTI_MS = 2000;
+
+interface Particle {
+  id: string;
+  x: number;
+  color: string;
+  size: number;
+  rotate: number;
+  dx: number;
+  dy: number;
+  duration: number;
+}
+
+/** Random values are picked once per burst (in the event handler), not on every render */
+function makeConfetti(burst: number): Particle[] {
+  return Array.from({ length: 30 }, (_, i) => ({
+    id: `${burst}-${i}`,
+    x: 30 + Math.random() * 40,
+    color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+    size: 6 + Math.random() * 10,
+    rotate: Math.random() * 360 + 360,
+    dx: (Math.random() - 0.5) * 300,
+    dy: -(200 + Math.random() * 300),
+    duration: 1.5 + Math.random() * 0.5,
+  }));
+}
+
+function Confetti({ particles }: { particles: Particle[] }) {
   if (!particles.length) return null;
-
   return (
     <div className="fixed inset-0 pointer-events-none z-40" aria-hidden="true">
       {particles.map((p) => (
         <motion.div
           key={p.id}
           className="absolute rounded-sm"
-          style={{ left: `${p.x}%`, top: `${p.y}%`, width: p.size, height: p.size, backgroundColor: p.color }}
+          style={{ left: `${p.x}%`, top: '50%', width: p.size, height: p.size, backgroundColor: p.color }}
           initial={{ opacity: 1, y: 0, x: 0, rotate: 0 }}
-          animate={{
-            opacity: 0,
-            y: -(200 + Math.random() * 300),
-            x: (Math.random() - 0.5) * 300,
-            rotate: p.angle + 360,
-          }}
-          transition={{ duration: 1.5 + Math.random() * 0.5, ease: 'easeOut' }}
+          animate={{ opacity: 0, y: p.dy, x: p.dx, rotate: p.rotate }}
+          transition={{ duration: p.duration, ease: 'easeOut' }}
         />
       ))}
     </div>
@@ -121,6 +157,109 @@ function QuestTarget({ targetKey, entry, onReplay }: { targetKey: string; entry:
   );
 }
 
+/* ── Home link that needs a press-and-hold, so little hands don't leave by accident ── */
+const HOLD_MS = 800;
+
+function HoldHomeLink() {
+  const router = useRouter();
+  const [holding, setHolding] = useState(false);
+  const [showTip, setShowTip] = useState(false);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancel = useCallback(() => {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+    setHolding(false);
+  }, []);
+
+  useEffect(() => () => {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    if (tipTimer.current) clearTimeout(tipTimer.current);
+  }, []);
+
+  return (
+    <div className="relative">
+      <Link
+        href="/"
+        className="relative block overflow-hidden font-heading text-sm md:text-base text-sky-700 bg-white rounded-xl px-3 py-2 shadow-sm border border-sky-100 select-none touch-manipulation [-webkit-touch-callout:none]"
+        aria-label="Go back to home. Press and hold."
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          setHolding(true);
+          holdTimer.current = setTimeout(() => router.push('/'), HOLD_MS);
+        }}
+        onPointerUp={cancel}
+        onPointerLeave={cancel}
+        onPointerCancel={cancel}
+        onContextMenu={(e) => e.preventDefault()}
+        onClick={(e) => {
+          // detail 0 = activated by keyboard or a screen reader: go straight home
+          if (e.detail === 0) return;
+          e.preventDefault();
+          setShowTip(true);
+          if (tipTimer.current) clearTimeout(tipTimer.current);
+          tipTimer.current = setTimeout(() => setShowTip(false), 2000);
+        }}
+      >
+        {/* Fills left to right while held */}
+        <span
+          className="absolute inset-0 bg-sky-200 origin-left"
+          style={{
+            transform: `scaleX(${holding ? 1 : 0})`,
+            transition: holding ? `transform ${HOLD_MS}ms linear` : 'transform 150ms ease-out',
+          }}
+          aria-hidden="true"
+        />
+        <span className="relative">← Home</span>
+      </Link>
+      <AnimatePresence>
+        {showTip && (
+          <motion.span
+            className="absolute left-0 top-full mt-1 z-50 whitespace-nowrap font-heading text-xs text-white bg-gray-700 rounded-lg px-2 py-1 shadow"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            role="status"
+          >
+            Hold to go home
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/* ── "Ready?" screen before Quest / Spell, so the first prompt can be spoken ──
+   Browsers only allow sound after a tap or key press. */
+function StartOverlay({ touch, prompt, emoji, onStart }: { touch: boolean; prompt: string; emoji: string; onStart: () => void }) {
+  const reduceMotion = useReducedMotion();
+  return (
+    <motion.div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-white/60 backdrop-blur-sm px-6"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+    >
+      <motion.button
+        type="button"
+        onClick={onStart}
+        className="flex flex-col items-center gap-3 bg-white rounded-[2rem] shadow-2xl border-4 border-sky-300 px-10 py-8 cursor-pointer touch-manipulation"
+        animate={reduceMotion ? undefined : { scale: [1, 1.04, 1] }}
+        transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
+        whileTap={{ scale: 0.95 }}
+        autoFocus
+      >
+        <span className="leading-none select-none" style={{ fontSize: 'clamp(3rem, 12vh, 6rem)' }} aria-hidden="true">{emoji}</span>
+        <span className="font-heading font-bold text-sky-700 text-2xl md:text-3xl">{prompt}</span>
+        <span className="flex items-center gap-2 font-heading font-bold text-white bg-grass-500 rounded-full px-6 py-3 text-xl md:text-2xl shadow-md">
+          <span aria-hidden="true">▶</span> {touch ? 'Tap to start!' : 'Press any key!'}
+        </span>
+      </motion.button>
+    </motion.div>
+  );
+}
+
 /* ── Pick next quest target ───────────────────────────────────── */
 function pickQuestTarget(exclude?: string): string {
   const keys = Object.keys(letterData);
@@ -144,7 +283,14 @@ function pickSpellWord(exclude?: string): WordEntry {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
-/* ── Mobile on-screen alphabet grid ──────────────────────────── */
+/** Press counts per key, for the mastery dots on the desktop keyboard */
+function readMastery(): Record<string, number> {
+  const counts: Record<string, number> = {};
+  Object.entries(getKeyData()).forEach(([k, v]) => { counts[k] = v.pressCount; });
+  return counts;
+}
+
+/* ── On-screen keyboard for touch screens ─────────────────────── */
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 const DIGITS = '0123456789'.split('');
 
@@ -155,85 +301,127 @@ const TOUCH_KEY_COLORS = [
 
 interface TouchKeyboardProps {
   onKey: (key: string) => void;
+  /** Numbers are only part of Explorer; Quest and Spell are letters only */
+  showDigits: boolean;
+  /** Key to pulse as a hint (Quest/Spell after a couple of wrong tries) */
+  hintKey: string | null;
 }
 
-function TouchKeyboard({ onKey }: TouchKeyboardProps) {
+/* Keys fill the width but shrink on short screens, so the whole keyboard
+   always fits under the word and the stage */
+const TOUCH_KEY_STYLE = {
+  fontSize: 'clamp(16px, min(5vw, 3.2dvh), 26px)',
+  height: 'clamp(36px, 6dvh, 56px)',
+};
+
+function TouchKey({ label, onPress, ariaLabel, colorClass, isHint, className = '' }: {
+  label: string;
+  onPress: () => void;
+  ariaLabel: string;
+  colorClass: string;
+  isHint: boolean;
+  className?: string;
+}) {
   return (
-    <div className="md:hidden w-full px-2 pb-4" aria-label="On-screen keyboard">
-      <p className="font-heading text-center text-gray-400 text-xs mb-2">Tap a letter or number!</p>
-      {/* Letters */}
-      <div className="grid grid-cols-5 gap-[clamp(4px,1.5vw,8px)] mb-2">
-        {ALPHABET.map((letter, i) => (
-          <motion.button
-            key={letter}
-            className={`${TOUCH_KEY_COLORS[i % TOUCH_KEY_COLORS.length]} text-white font-heading font-bold rounded-xl shadow-md active:shadow-sm select-none`}
-            style={{ fontSize: 'clamp(13px, 3.5vw, 20px)', padding: 'clamp(5px, 1.5vw, 10px) 0' }}
-            whileTap={{ scale: 0.88 }}
-            onClick={() => onKey(letter.toLowerCase())}
-            aria-label={`Letter ${letter}`}
-          >
-            {letter}
-          </motion.button>
-        ))}
-      </div>
-      {/* Digits */}
-      <div className="grid grid-cols-5 gap-[clamp(4px,1.5vw,8px)]">
-        {DIGITS.map((d) => (
-          <motion.button
-            key={d}
-            className="bg-sky-500 text-white font-heading font-bold rounded-xl shadow-md active:shadow-sm select-none"
-            style={{ fontSize: 'clamp(13px, 3.5vw, 20px)', padding: 'clamp(5px, 1.5vw, 10px) 0' }}
-            whileTap={{ scale: 0.88 }}
-            onClick={() => onKey(d)}
-            aria-label={`Number ${d}`}
-          >
-            {d}
-          </motion.button>
-        ))}
-      </div>
-    </div>
+    <motion.button
+      type="button"
+      className={`${colorClass} ${className} text-white font-heading font-bold rounded-xl shadow-md active:shadow-sm select-none touch-manipulation`}
+      style={{
+        ...TOUCH_KEY_STYLE,
+        outline: isHint ? '4px solid var(--color-sunny-500)' : undefined,
+        outlineOffset: isHint ? '2px' : undefined,
+      }}
+      whileTap={{ scale: 0.88 }}
+      animate={isHint ? { scale: [1, 1.15, 1] } : { scale: 1 }}
+      transition={isHint ? { duration: 1.1, repeat: Infinity, ease: 'easeInOut' } : { duration: 0.2 }}
+      onClick={onPress}
+      aria-label={ariaLabel}
+    >
+      {label}
+    </motion.button>
   );
 }
 
-/* ── Pip grows with the window on desktop ─────────────────────── */
-function usePipSize(): number {
-  const [size, setSize] = useState(90);
-  useEffect(() => {
-    const update = () => {
-      const desktop = window.innerWidth >= 768;
-      setSize(desktop ? Math.round(Math.min(210, Math.max(96, window.innerHeight * 0.17))) : 72);
-    };
-    update();
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, []);
-  return size;
+function TouchKeyboard({ onKey, showDigits, hintKey }: TouchKeyboardProps) {
+  const hint = hintKey?.toUpperCase() ?? null;
+  return (
+    <div
+      className="hidden tap:block shrink-0 w-full md:max-w-5xl md:mx-auto px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+      role="group"
+      aria-label="On-screen keyboard"
+    >
+      {/* Letters — 7 across on phones (four rows), 13 across on tablets (two rows) */}
+      <div className="grid grid-cols-7 md:grid-cols-13 gap-[clamp(4px,1.5vw,8px)] md:gap-2">
+        {ALPHABET.map((letter, i) => (
+          <TouchKey
+            key={letter}
+            label={letter}
+            ariaLabel={`Letter ${letter}`}
+            colorClass={TOUCH_KEY_COLORS[i % TOUCH_KEY_COLORS.length]}
+            isHint={hint === letter}
+            // Centre the last phone row (V–Z)
+            className={letter === 'V' ? 'col-start-2 md:col-start-auto' : ''}
+            onPress={() => onKey(letter.toLowerCase())}
+          />
+        ))}
+      </div>
+      {showDigits && (
+        <div className="grid grid-cols-5 md:grid-cols-10 gap-[clamp(4px,1.5vw,8px)] md:gap-2 mt-[clamp(6px,1.5dvh,12px)]">
+          {DIGITS.map((d) => (
+            <TouchKey
+              key={d}
+              label={d}
+              ariaLabel={`Number ${d}`}
+              colorClass="bg-sky-500"
+              isHint={false}
+              onPress={() => onKey(d)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** Wrong tries before the target key starts pulsing on the keyboard */
 const HINT_AFTER_WRONG = 2;
 const CELEBRATION_MS = 2500;
 
+interface PipState {
+  expression: PipExpression;
+  message: string;
+}
+
 /* ── Main play page inner (needs useSearchParams so wrapped in Suspense) */
 function PlayPageInner() {
   const searchParams = useSearchParams();
   const urlMode = (searchParams.get('mode') as GameMode) ?? 'explorer';
+  const isGame = urlMode === 'quest' || urlMode === 'spell';
 
-  const { activeKey, activeEntry, keyType, pressCount, mode, setMode, setActiveKey, setActiveEntry, setKeyType, setPressCount } = useGame();
+  const { activeKey, activeEntry, keyType, pressCount, setMode, setActiveKey, setActiveEntry, setKeyType, setPressCount } = useGame();
 
-  const [pipExpression, setPipExpression] = useState<PipExpression>('idle');
-  const [pipMessage, setPipMessage] = useState('Press any key to start! 🎉');
-  const [masteryData, setMasteryData] = useState<Record<string, number>>({});
+  const touch = useMediaQuery(TAP_QUERY, false);
+  const { size: pipSize, wide } = usePipLayout();
+  const fullscreenSupported = useFullscreenSupported();
 
-  // Quest mode state
-  const [questTarget, setQuestTarget] = useState<string>('');
-  const [questEntry, setQuestEntry] = useState<LetterEntry | null>(null);
-  const [questCorrect, setQuestCorrect] = useState(false);
+  // Pip's line; null = the opening line for this mode
+  const [pip, setPip] = useState<PipState | null>(null);
+  const say = useCallback((expression: PipExpression, message: string) => setPip({ expression, message }), []);
+  const [masteryData, setMasteryData] = useState<Record<string, number>>(readMastery);
+
+  // Quest mode state (this component only renders in the browser — see PlayPage)
+  const [questTarget, setQuestTarget] = useState<string>(() => (urlMode === 'quest' ? pickQuestTarget() : ''));
+  const questEntry: LetterEntry | null = questTarget ? letterData[questTarget] ?? null : null;
 
   // Spell mode state
-  const [spellEntry, setSpellEntry] = useState<WordEntry | null>(null);
+  const [spellEntry, setSpellEntry] = useState<WordEntry | null>(() => (urlMode === 'spell' ? pickSpellWord() : null));
   const [spellIndex, setSpellIndex] = useState(0);
-  const [spellCorrect, setSpellCorrect] = useState(false);
+
+  // Quest/Spell wait on a "Ready?" tap so the first prompt can be spoken
+  const [started, setStarted] = useState(!isGame);
+
+  const [confetti, setConfetti] = useState<Particle[]>([]);
+  const confettiBurstRef = useRef(0);
 
   // Camera filter state
   const [cameraActive, setCameraActive] = useState(false);
@@ -248,10 +436,8 @@ function PlayPageInner() {
   const [bgTint, setBgTint] = useState<string | null>(null);
   const tintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const pipSize = usePipSize();
-
   // Focus mode (fullscreen lock for young kids)
-  const [focusMode, setFocusMode] = useState(false);
+  const [focusMode] = useState(() => localStorage.getItem('keyjr_focus') === 'true');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const fullscreenRequestedRef = useRef(false);
 
@@ -262,39 +448,6 @@ function PlayPageInner() {
   useEffect(() => {
     setMode(urlMode);
   }, [urlMode, setMode]);
-
-  /* Initialize quest target */
-  useEffect(() => {
-    if (urlMode === 'quest' && !questTarget) {
-      const t = pickQuestTarget();
-      setQuestTarget(t);
-      setQuestEntry(letterData[t]);
-    }
-  }, [urlMode, questTarget]);
-
-  /* Initialize spell word + intro message */
-  useEffect(() => {
-    if (urlMode === 'spell' && !spellEntry) {
-      const w = pickSpellWord();
-      setSpellEntry(w);
-      setSpellIndex(0);
-      setPipExpression('curious');
-      setPipMessage(`Let's spell ${w.word}! ${w.emoji} Start with ${w.word[0]}!`);
-    }
-  }, [urlMode, spellEntry]);
-
-  /* Load mastery data */
-  useEffect(() => {
-    const data = getKeyData();
-    const counts: Record<string, number> = {};
-    Object.entries(data).forEach(([k, v]) => { counts[k] = v.pressCount; });
-    setMasteryData(counts);
-  }, [pressCount]);
-
-  /* Read focus mode setting on mount */
-  useEffect(() => {
-    setFocusMode(localStorage.getItem('keyjr_focus') === 'true');
-  }, []);
 
   /* Listen for fullscreen exit — announce and surface re-enter button */
   useEffect(() => {
@@ -330,13 +483,36 @@ function PlayPageInner() {
       });
   }, []);
 
+  /* First tap or key press: unlock sound and, in focus mode, go fullscreen */
+  const onGesture = useCallback(() => {
+    if (!audioResumedRef.current) {
+      resumeAudioContext();
+      preloadAudio();
+      audioResumedRef.current = true;
+    }
+    if (focusMode && !fullscreenRequestedRef.current) {
+      enterFullscreen();
+    }
+  }, [focusMode, enterFullscreen]);
+
+  /* "Ready?" tapped: speak the first Quest letter / Spell word */
+  const startGame = useCallback(() => {
+    onGesture();
+    setStarted(true);
+    if (urlMode === 'quest' && questEntry) speakQuestPrompt(questTarget, questEntry);
+    else if (urlMode === 'spell' && spellEntry) speakSpellPrompt(spellEntry.word);
+  }, [onGesture, urlMode, questTarget, questEntry, spellEntry]);
+
+  const celebrate = useCallback(() => {
+    confettiBurstRef.current += 1;
+    setConfetti(makeConfetti(confettiBurstRef.current));
+    setTimeout(() => setConfetti([]), CONFETTI_MS);
+  }, []);
+
   /* Shared key processing logic — used by keyboard and touch */
   const processKey = useCallback(
     (raw: string) => {
-      // Enter fullscreen on first interaction when focus mode is enabled
-      if (focusMode && !fullscreenRequestedRef.current) {
-        enterFullscreen();
-      }
+      onGesture();
 
       // During a Quest/Spell celebration, ignore keys until the next round starts
       if (inputLockedRef.current) return;
@@ -372,6 +548,7 @@ function PlayPageInner() {
       // Session store
       recordKeyPress(raw);
       setPressCount((c) => c + 1);
+      setMasteryData(readMastery());
 
       // Pip messages
       const { expression, message } = getPipMessage(raw, entry, type);
@@ -383,25 +560,20 @@ function PlayPageInner() {
           playCelebrationSound();
           speakQuestCorrect(upper);
           recordQuestFound(upper);
-          setPipExpression('celebrate');
-          setPipMessage(`🎉 YES! ${upper} is right! Amazing!`);
-          setQuestCorrect(true);
+          say('celebrate', `🎉 YES! ${upper} is right! Amazing!`);
+          celebrate();
           setWrongCount(0);
           setTimeout(() => {
-            setQuestCorrect(false);
             const next = pickQuestTarget(upper);
             setQuestTarget(next);
-            setQuestEntry(letterData[next]);
             speakQuestPrompt(next, letterData[next]);
-            setPipExpression('curious');
-            setPipMessage(`Now find the letter ${next}! ${letterData[next]?.emoji}`);
+            say('curious', `Now find the letter ${next}! ${letterData[next]?.emoji}`);
             inputLockedRef.current = false;
           }, CELEBRATION_MS);
         } else {
           speakQuestWrong(upper, questTarget, questEntry);
           setWrongCount((n) => n + 1);
-          setPipExpression('nudge');
-          setPipMessage(`That's ${upper}… ${letterData[upper]?.word ?? ''}! Try again! Hint: ${questEntry.word} starts with ${questTarget}!`);
+          say('nudge', `That's ${upper}… ${letterData[upper]?.word ?? ''}! Try again! Hint: ${questEntry.word} starts with ${questTarget}!`);
         }
       } else if (urlMode === 'spell' && spellEntry) {
         if (type === 'letter') {
@@ -416,38 +588,31 @@ function PlayPageInner() {
               inputLockedRef.current = true;
               playCelebrationSound();
               speakSpellDone(spellEntry.word);
-              setPipExpression('celebrate');
-              setPipMessage(`🎉 You spelled ${spellEntry.word}! ${spellEntry.emoji} Amazing!`);
-              setSpellCorrect(true);
+              say('celebrate', `🎉 You spelled ${spellEntry.word}! ${spellEntry.emoji} Amazing!`);
+              celebrate();
               setTimeout(() => {
-                setSpellCorrect(false);
                 const nextWord = pickSpellWord(spellEntry.word);
                 setSpellEntry(nextWord);
                 setSpellIndex(0);
                 speakSpellPrompt(nextWord.word);
-                setPipExpression('curious');
-                setPipMessage(`Now spell ${nextWord.word}! ${nextWord.emoji} Start with ${nextWord.word[0]}!`);
+                say('curious', `Now spell ${nextWord.word}! ${nextWord.emoji} Start with ${nextWord.word[0]}!`);
                 inputLockedRef.current = false;
               }, CELEBRATION_MS);
             } else {
               speakSpellLetter(upper);
               const nextLetter = spellEntry.word[nextIndex];
-              setPipExpression('happy');
-              setPipMessage(`Yes! ${upper}! Now press ${nextLetter}!`);
+              say('happy', `Yes! ${upper}! Now ${touch ? 'tap' : 'press'} ${nextLetter}!`);
             }
           } else {
             speakSpellWrong(upper, expected);
             setWrongCount((n) => n + 1);
-            setPipExpression('nudge');
-            setPipMessage(`That's ${upper}. We need ${expected} next! Try again!`);
+            say('nudge', `That's ${upper}. We need ${expected} next! Try again!`);
           }
         } else if (type === 'number') {
           speakNumber(parseInt(raw, 10), entry as NumberEntry);
-          setPipExpression('curious');
-          setPipMessage(`We're spelling words! Try pressing a letter — ${spellEntry.word[spellIndex]}!`);
+          say('curious', `We're spelling words! Try a letter — ${spellEntry.word[spellIndex]}!`);
         } else {
-          setPipExpression(expression);
-          setPipMessage(message);
+          say(expression, message);
         }
       } else {
         // Explorer, plus numbers and special keys in Quest
@@ -456,11 +621,10 @@ function PlayPageInner() {
         } else if (type === 'number' && entry) {
           speakNumber(parseInt(raw, 10), entry as NumberEntry);
         }
-        setPipExpression(expression);
-        setPipMessage(message);
+        say(expression, message);
       }
     },
-    [urlMode, questTarget, questEntry, spellEntry, spellIndex, focusMode, enterFullscreen, setActiveKey, setActiveEntry, setKeyType, setPressCount]
+    [urlMode, questTarget, questEntry, spellEntry, spellIndex, touch, onGesture, say, celebrate, setActiveKey, setActiveEntry, setKeyType, setPressCount]
   );
 
   /* Core keyboard handler */
@@ -479,29 +643,15 @@ function PlayPageInner() {
       }
       if (e.repeat) return;
 
-      // Resume audio on first gesture
-      if (!audioResumedRef.current) {
-        resumeAudioContext();
-        preloadAudio();
-        audioResumedRef.current = true;
+      // The first key press on the "Ready?" screen just starts the round
+      if (!started) {
+        startGame();
+        return;
       }
 
       processKey(e.key);
     },
-    [processKey]
-  );
-
-  /* Touch key handler */
-  const handleTouchKey = useCallback(
-    (key: string) => {
-      if (!audioResumedRef.current) {
-        resumeAudioContext();
-        preloadAudio();
-        audioResumedRef.current = true;
-      }
-      processKey(key);
-    },
-    [processKey]
+    [processKey, started, startGame]
   );
 
   useEffect(() => {
@@ -522,13 +672,22 @@ function PlayPageInner() {
           ? spellEntry.word[spellIndex] ?? null
           : null;
 
+  // Pip's opening line for each mode, until something happens
+  const pipShown: PipState = pip ?? (
+    urlMode === 'quest' && questEntry
+      ? { expression: 'curious', message: `Find the letter ${questTarget}! ${questEntry.emoji}` }
+      : urlMode === 'spell' && spellEntry
+        ? { expression: 'curious', message: `Let's spell ${spellEntry.word}! ${spellEntry.emoji} Start with ${spellEntry.word[0]}!` }
+        : { expression: 'idle', message: touch ? 'Tap a letter to start! 🎉' : 'Press any key to start! 🎉' }
+  );
+
   // Focus mode promises to hide the Home link while fullscreen
   const showHome = !(focusMode && isFullscreen);
 
   return (
     <motion.main
       id="main-content"
-      className="relative min-h-dvh md:h-dvh flex flex-col overflow-x-hidden md:overflow-hidden"
+      className="relative h-dvh flex flex-col overflow-hidden"
       style={{
         background: bgTint
           ? `linear-gradient(160deg, color-mix(in srgb, ${bgTint} 14%, #fff9e6) 0%, #e8f5ff 40%, #fdf0ff 80%, #f0fff4 100%)`
@@ -547,22 +706,30 @@ function PlayPageInner() {
             : 'KeyJr — Explorer Mode'}
       </h1>
       {/* Confetti for quest correct or spell word completion */}
-      <Confetti active={questCorrect || spellCorrect} />
+      <Confetti particles={confetti} />
 
-      {/* ── Top bar ───────────────────────────────────── */}
-      <div className="flex items-center justify-between px-4 md:px-6 pt-3 pb-2 gap-3 flex-wrap md:flex-nowrap">
+      {/* "Ready?" before the first Quest / Spell round */}
+      <AnimatePresence>
+        {!started && (
+          <StartOverlay
+            touch={touch}
+            prompt={
+              urlMode === 'quest'
+                ? `Find the letter ${questTarget}!`
+                : `Let's spell ${spellEntry?.word ?? ''}!`
+            }
+            emoji={(urlMode === 'quest' ? questEntry?.emoji : spellEntry?.emoji) ?? '🦉'}
+            onStart={startGame}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* ── Top bar (stays above the "Ready?" screen so Home still works) ── */}
+      <div className="relative z-50 shrink-0 flex items-center justify-between px-3 md:px-6 pt-2 md:pt-3 pb-1 md:pb-2 gap-x-3 gap-y-2 flex-wrap md:flex-nowrap">
         {/* Back + fullscreen + camera toggle */}
         <div className="flex items-center gap-2 md:flex-1">
-          {showHome && (
-            <Link
-              href="/"
-              className="font-heading text-sm md:text-base text-sky-700 hover:text-sky-900 transition-colors bg-white rounded-xl px-3 py-2 shadow-sm border border-sky-100"
-              aria-label="Go back to home"
-            >
-              ← Home
-            </Link>
-          )}
-          {focusMode && !isFullscreen && (
+          {showHome && <HoldHomeLink />}
+          {focusMode && fullscreenSupported && !isFullscreen && (
             <motion.button
               className="font-heading text-sm md:text-base bg-sky-500 text-white rounded-xl px-3 py-1.5 shadow-sm hover:bg-sky-600 transition-colors"
               whileTap={{ scale: 0.95 }}
@@ -620,28 +787,29 @@ function PlayPageInner() {
       </div>
 
       {/* ── Stage: Pip, the letter card + scene, and the camera ───── */}
-      <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-3 md:gap-6 px-3 md:px-6">
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-1 md:gap-6 px-3 md:px-6">
         {/* Pip */}
         <div className="shrink-0 flex justify-center md:items-end md:pb-4">
           <AnimatePresence mode="wait">
             <GuideCharacter
-              key={pipMessage}
-              expression={pipExpression}
-              message={pipMessage}
+              key={pipShown.message}
+              expression={pipShown.expression}
+              message={pipShown.message}
               size={pipSize}
+              horizontal={!wide}
             />
           </AnimatePresence>
         </div>
 
         {/* Letter card + scene — sized from the space the stage actually has */}
-        <div className="play-stage relative min-w-0 h-[48dvh] md:h-auto md:flex-1">
+        <div className="play-stage relative min-w-0 min-h-0 flex-1">
           <div className="play-stage-inner">
             <KeyDisplay
               pressedKey={activeKey}
               entry={activeEntry}
               keyType={keyType}
               pressSequence={pressCount}
-              fadeOut={urlMode === 'quest' || urlMode === 'spell'}
+              fadeOut={isGame}
             />
 
             <AnimatePresence mode="wait">
@@ -658,7 +826,7 @@ function PlayPageInner() {
               {!isLetter && !isNumber && (
                 <motion.div
                   key="idle"
-                  className="flex flex-col items-center gap-2"
+                  className="hidden keys:flex flex-col items-center gap-2"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 0.3 }}
                 >
@@ -688,32 +856,42 @@ function PlayPageInner() {
         </AnimatePresence>
       </div>
 
-      {/* Keyboard visual — desktop */}
-      <div className="hidden md:flex justify-center px-6 pt-2 pb-4">
+      {/* Keyboard picture — mouse-and-keyboard screens */}
+      <div className="hidden keys:flex shrink-0 justify-center px-6 pt-2 pb-4">
         <KeyboardVisual
           activeKey={activeKey}
           masteryData={masteryData}
           hintKey={hintKey}
+          dimNumbers={isGame}
         />
       </div>
 
-      {/* Touch keyboard — mobile only */}
-      <TouchKeyboard onKey={handleTouchKey} />
+      {/* Tappable keyboard — phones, tablets and narrow windows */}
+      <TouchKeyboard
+        onKey={processKey}
+        showDigits={!isGame}
+        hintKey={hintKey}
+      />
     </motion.main>
   );
 }
 
-/* Wrap in Suspense because useSearchParams requires it in App Router */
+function Loading() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-sky-50">
+      <span className="font-heading text-3xl text-sky-400 animate-pulse">Loading...</span>
+    </div>
+  );
+}
+
+/* The game reads localStorage and picks random targets while rendering, so it
+   renders in the browser only. Suspense is still needed for useSearchParams. */
+const PlayPageClient = dynamic(() => Promise.resolve(PlayPageInner), { ssr: false, loading: Loading });
+
 export default function PlayPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen flex items-center justify-center bg-sky-50">
-          <span className="font-heading text-3xl text-sky-400 animate-pulse">Loading...</span>
-        </div>
-      }
-    >
-      <PlayPageInner />
+    <Suspense fallback={<Loading />}>
+      <PlayPageClient />
     </Suspense>
   );
 }

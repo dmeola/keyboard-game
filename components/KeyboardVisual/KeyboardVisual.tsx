@@ -8,6 +8,8 @@ interface KeyboardVisualProps {
   masteryData: Record<string, number>;
   /** Key to pulse as a hint (Quest/Spell after a couple of wrong tries) */
   hintKey?: string | null;
+  /** Fade the number row (Quest and Spell only use letters) */
+  dimNumbers?: boolean;
 }
 
 const ROWS = [
@@ -106,19 +108,23 @@ function KeyCap({ label, isActive, isHint, pressCount, rowColor, activeShadow }:
   );
 }
 
-export default function KeyboardVisual({ activeKey, masteryData, hintKey = null }: KeyboardVisualProps) {
+export default function KeyboardVisual({ activeKey, masteryData, hintKey = null, dimNumbers = false }: KeyboardVisualProps) {
   const normalizedActive = activeKey?.toUpperCase() ?? null;
   const normalizedHint = hintKey?.toUpperCase() ?? null;
 
   return (
     /* Decorative keyboard visual — hidden from assistive technology */
     <div
-      className="keyboard-visual hidden md:flex flex-col items-center bg-white/60 backdrop-blur-sm rounded-2xl shadow-inner"
+      className="keyboard-visual flex flex-col items-center bg-white/60 backdrop-blur-sm rounded-2xl shadow-inner"
       style={{ gap: 'calc(var(--key) * 0.14)', padding: 'calc(var(--key) * 0.25) calc(var(--key) * 0.35)' }}
       aria-hidden="true"
     >
       {ROWS.map((row, rowIdx) => (
-        <div key={rowIdx} className="flex items-center" style={{ gap: 'calc(var(--key) * 0.14)' }}>
+        <div
+          key={rowIdx}
+          className="flex items-center transition-opacity"
+          style={{ gap: 'calc(var(--key) * 0.14)', opacity: dimNumbers && rowIdx === 0 ? 0.3 : 1 }}
+        >
           {row.map((key) => {
             const count = masteryData[key] ?? 0;
             return (

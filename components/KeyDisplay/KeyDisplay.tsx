@@ -71,13 +71,14 @@ export default function KeyDisplay({ pressedKey, entry, keyType, pressSequence, 
   const specialInfo = pressedKey ? SPECIAL_KEY_LABELS[pressedKey] : null;
   const announcement = buildAnnouncement(pressedKey, entry, keyType);
 
-  const [faded, setFaded] = useState(false);
+  // Which press has faded; a new press (new pressSequence) starts unfaded
+  const [fadedSequence, setFadedSequence] = useState<number | null>(null);
+  const faded = fadeOut && !!pressedKey && fadedSequence === pressSequence;
 
-  // Reset and schedule fade whenever a new key is pressed
+  // Schedule the fade whenever a new key is pressed
   useEffect(() => {
-    if (!pressedKey || !fadeOut) { setFaded(false); return; }
-    setFaded(false);
-    const t = setTimeout(() => setFaded(true), 800);
+    if (!pressedKey || !fadeOut) return;
+    const t = setTimeout(() => setFadedSequence(pressSequence), 800);
     return () => clearTimeout(t);
   }, [pressedKey, pressSequence, fadeOut]);
 
@@ -172,7 +173,8 @@ export default function KeyDisplay({ pressedKey, entry, keyType, pressSequence, 
           >
             <span className="mb-3 select-none leading-none" style={{ fontSize: 'calc(var(--letter-size) * 0.5)' }}>⌨️</span>
             <span className="font-heading text-sky-400 font-semibold text-center select-none" style={{ fontSize: 'var(--word-size)' }}>
-              Press any key!
+              <span className="hidden tap:inline">Tap a letter!</span>
+              <span className="hidden keys:inline">Press any key!</span>
             </span>
           </motion.div>
         )}
