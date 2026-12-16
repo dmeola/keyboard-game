@@ -26,7 +26,8 @@ import {
   playKeyPressSound,
   playCelebrationSound,
 } from '@/lib/audioUtils';
-import { recordKeyPress, recordQuestFound, getKeyData } from '@/lib/sessionStore';
+import { recordKeyPress, recordFound, getKeyData, masteryOf } from '@/lib/sessionStore';
+import type { MasteryLevel } from '@/lib/sessionStore';
 import { useGame } from '@/lib/gameContext';
 import type { GameMode, KeyType } from '@/lib/gameContext';
 import KeyDisplay from '@/components/KeyDisplay/KeyDisplay';
@@ -283,11 +284,11 @@ function pickSpellWord(exclude?: string): WordEntry {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
-/** Press counts per key, for the mastery dots on the desktop keyboard */
-function readMastery(): Record<string, number> {
-  const counts: Record<string, number> = {};
-  Object.entries(getKeyData()).forEach(([k, v]) => { counts[k] = v.pressCount; });
-  return counts;
+/** Mastery level per key, for the dots on the desktop keyboard */
+function readMastery(): Record<string, MasteryLevel> {
+  const levels: Record<string, MasteryLevel> = {};
+  Object.entries(getKeyData()).forEach(([k, v]) => { levels[k] = masteryOf(v); });
+  return levels;
 }
 
 /* ── On-screen keyboard for touch screens ─────────────────────── */
@@ -407,7 +408,9 @@ function PlayPageInner() {
   // Pip's line; null = the opening line for this mode
   const [pip, setPip] = useState<PipState | null>(null);
   const say = useCallback((expression: PipExpression, message: string) => setPip({ expression, message }), []);
-  const [masteryData, setMasteryData] = useState<Record<string, number>>(readMastery);
+  const [masteryData, setMasteryData] = useState<Record<string, MasteryLevel>>(readMastery);
+  // Right answers this visit: letters found in Quest, words spelled in Spell (they earn the stars)
+  const [answers, setAnswers] = useState(0);
 
   // Quest mode state (this component only renders in the browser — see PlayPage)
   const [questTarget, setQuestTarget] = useState<string>(() => (urlMode === 'quest' ? pickQuestTarget() : ''));
@@ -548,7 +551,6 @@ function PlayPageInner() {
       // Session store
       recordKeyPress(raw);
       setPressCount((c) => c + 1);
-      setMasteryData(readMastery());
 
       // Pip messages
       const { expression, message } = getPipMessage(raw, entry, type);
@@ -559,7 +561,8 @@ function PlayPageInner() {
           inputLockedRef.current = true;
           playCelebrationSound();
           speakQuestCorrect(upper);
-          recordQuestFound(upper);
+          recordFound(upper, { firstTry: wrongCount === 0, quest: true });
+          setAnswers((n) => n + 1);
           say('celebrate', `🎉 YES! ${upper} is right! Amazing!`);
           celebrate();
           setWrongCount(0);
@@ -579,6 +582,7 @@ function PlayPageInner() {
         if (type === 'letter') {
           const expected = spellEntry.word[spellIndex];
           if (upper === expected) {
+            recordFound(upper, { firstTry: wrongCount === 0, quest: false });
             const nextIndex = spellIndex + 1;
             const wordComplete = nextIndex >= spellEntry.word.length;
             setSpellIndex(nextIndex);
@@ -586,6 +590,7 @@ function PlayPageInner() {
 
             if (wordComplete) {
               inputLockedRef.current = true;
+              setAnswers((n) => n + 1);
               playCelebrationSound();
               speakSpellDone(spellEntry.word);
               say('celebrate', `🎉 You spelled ${spellEntry.word}! ${spellEntry.emoji} Amazing!`);
@@ -623,8 +628,10 @@ function PlayPageInner() {
         }
         say(expression, message);
       }
+
+      setMasteryData(readMastery());
     },
-    [urlMode, questTarget, questEntry, spellEntry, spellIndex, touch, onGesture, say, celebrate, setActiveKey, setActiveEntry, setKeyType, setPressCount]
+    [urlMode, questTarget, questEntry, spellEntry, spellIndex, wrongCount, touch, onGesture, say, celebrate, setActiveKey, setActiveEntry, setKeyType, setPressCount]
   );
 
   /* Core keyboard handler */
@@ -782,7 +789,13 @@ function PlayPageInner() {
 
         {/* Session progress stars */}
         <div className="flex md:flex-1 justify-end">
-          <SessionTimer pressCount={pressCount} />
+          {urlMode === 'quest' ? (
+            <SessionTimer points={answers} perStar={1} unit="letters found" />
+          ) : urlMode === 'spell' ? (
+            <SessionTimer points={answers} perStar={1} unit="words spelled" />
+          ) : (
+            <SessionTimer points={pressCount} perStar={5} unit="presses" />
+          )}
         </div>
       </div>
 

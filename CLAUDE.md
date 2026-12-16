@@ -64,9 +64,15 @@ Quest target selection is weighted toward less-practiced keys via mastery levels
 
 ### Mastery levels (`sessionStore.ts`)
 
-- `0` = unseen, `1` = 1–2 presses, `2` = 3–5 presses, `3` = 6+ presses
-- Drive the parent dashboard heatmap colors
-- Quest picks targets from the letters found least often in Quest (`questFound`, via `recordQuestFound`), then fewest presses
+Mastery measures whether the child finds a letter when asked, not how often they press it (`masteryOf`):
+
+- `0` = new, `1` = seen (pressed), `2` = learning (found when Quest or Spell asked for it), `3` = knows it (found on the first try 3+ times, including the last time)
+- `recordFound(key, { firstTry, quest })` records a right answer in Quest or Spell; numbers are never asked for, so they stop at `1`
+- Drive the parent dashboard heatmap colors and the dots on the desktop keyboard picture
+- Quest picks targets from the letters found least often in Quest (`questFound`), then fewest presses
+- Daily history lives in `days` (local date → presses, keys, found), kept for 90 days; the parent page shows today, the last 7 days and all time from it
+
+Stars: Explorer earns a star every 5 presses; Quest and Spell earn one per right answer (letter found / word spelled), so mashing keys never earns stars there.
 
 ### Pip the owl (`GuideCharacter/`)
 

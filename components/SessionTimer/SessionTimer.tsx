@@ -3,22 +3,26 @@
 import { motion } from 'framer-motion';
 
 interface SessionTimerProps {
-  pressCount: number;
+  /** What earns stars: key presses in Explorer, right answers in Quest and Spell */
+  points: number;
+  /** Points per star; with 1, every point is a star and the progress bar is hidden */
+  perStar: number;
+  /** What a point is, for screen readers ("presses", "letters found") */
+  unit: string;
 }
 
-const PRESSES_PER_STAR = 5;
 const STARS_PER_TROPHY = 3;
 
 /**
  * Stars fill up as the child plays; every 3 stars turn into a trophy and the
  * stars start again, so the reward keeps going instead of saying "all done".
  */
-export default function SessionTimer({ pressCount }: SessionTimerProps) {
-  const totalStars = Math.floor(pressCount / PRESSES_PER_STAR);
+export default function SessionTimer({ points, perStar, unit }: SessionTimerProps) {
+  const totalStars = Math.floor(points / perStar);
   const trophies = Math.floor(totalStars / STARS_PER_TROPHY);
   const starsEarned = totalStars % STARS_PER_TROPHY;
-  const progressToNextStar = pressCount % PRESSES_PER_STAR;
-  const progressPct = (progressToNextStar / PRESSES_PER_STAR) * 100;
+  const progressToNextStar = points % perStar;
+  const progressPct = (progressToNextStar / perStar) * 100;
 
   return (
     <div className="flex items-center gap-3">
@@ -65,20 +69,22 @@ export default function SessionTimer({ pressCount }: SessionTimerProps) {
         </div>
 
         {/* Progress bar to next star */}
-        <div
-          className="w-20 h-2 bg-gray-200 rounded-full overflow-hidden"
-          role="progressbar"
-          aria-valuenow={progressToNextStar}
-          aria-valuemin={0}
-          aria-valuemax={PRESSES_PER_STAR}
-          aria-label={`${progressToNextStar} of ${PRESSES_PER_STAR} presses to next star`}
-        >
-          <motion.div
-            className="h-full bg-sunny-400 rounded-full"
-            animate={{ width: `${progressPct}%` }}
-            transition={{ type: 'spring', stiffness: 200, damping: 25 }}
-          />
-        </div>
+        {perStar > 1 && (
+          <div
+            className="w-20 h-2 bg-gray-200 rounded-full overflow-hidden"
+            role="progressbar"
+            aria-valuenow={progressToNextStar}
+            aria-valuemin={0}
+            aria-valuemax={perStar}
+            aria-label={`${progressToNextStar} of ${perStar} ${unit} to next star`}
+          >
+            <motion.div
+              className="h-full bg-sunny-400 rounded-full"
+              animate={{ width: `${progressPct}%` }}
+              transition={{ type: 'spring', stiffness: 200, damping: 25 }}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

@@ -22,7 +22,7 @@ mkdir -p "$OUTPUT_DIR"
 generate() {
   local filename="$1"
   local text="$2"
-  local tmp="/tmp/${filename%.mp3}.aiff"
+  local tmp="${TMPDIR:-/tmp}/${filename%.mp3}.aiff"
   local out="$OUTPUT_DIR/$filename"
 
   if [ -f "$out" ] && [ "$FORCE" -eq 0 ]; then

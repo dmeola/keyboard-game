@@ -5,7 +5,8 @@ import type { MasteryLevel } from '@/lib/sessionStore';
 
 interface KeyboardVisualProps {
   activeKey: string | null;
-  masteryData: Record<string, number>;
+  /** Mastery level per key, for the little dot on each key */
+  masteryData: Record<string, MasteryLevel>;
   /** Key to pulse as a hint (Quest/Spell after a couple of wrong tries) */
   hintKey?: string | null;
   /** Fade the number row (Quest and Spell only use letters) */
@@ -33,32 +34,32 @@ const ROW_ACTIVE_SHADOW = [
   'shadow-coral-300',
 ];
 
-function getMasteryDotColor(count: number): string {
-  if (count === 0) return 'bg-gray-300';
-  if (count < 3) return 'bg-sunny-400';
-  if (count < 6) return 'bg-orange-400';
-  return 'bg-grass-500';
-}
+const MASTERY_DOT_COLORS: Record<MasteryLevel, string> = {
+  0: 'bg-gray-300',
+  1: 'bg-sunny-400',
+  2: 'bg-orange-400',
+  3: 'bg-grass-500',
+};
 
-function getMasteryLevel(count: number): MasteryLevel {
-  if (count === 0) return 0;
-  if (count < 3) return 1;
-  if (count < 6) return 2;
-  return 3;
-}
+// Same words as the parent page; "New" keys have no dot, so the legend skips it
+const MASTERY_DOT_LABELS: Record<MasteryLevel, string> = {
+  0: 'New',
+  1: 'Seen',
+  2: 'Learning',
+  3: 'Knows it',
+};
 
 interface KeyCapProps {
   label: string;
   isActive: boolean;
   isHint: boolean;
-  pressCount: number;
+  mastery: MasteryLevel;
   rowColor: string;
   activeShadow: string;
 }
 
-function KeyCap({ label, isActive, isHint, pressCount, rowColor, activeShadow }: KeyCapProps) {
-  const mastery = getMasteryLevel(pressCount);
-  const dotColor = getMasteryDotColor(pressCount);
+function KeyCap({ label, isActive, isHint, mastery, rowColor, activeShadow }: KeyCapProps) {
+  const dotColor = MASTERY_DOT_COLORS[mastery];
 
   return (
     <motion.div
@@ -125,20 +126,17 @@ export default function KeyboardVisual({ activeKey, masteryData, hintKey = null,
           className="flex items-center transition-opacity"
           style={{ gap: 'calc(var(--key) * 0.14)', opacity: dimNumbers && rowIdx === 0 ? 0.3 : 1 }}
         >
-          {row.map((key) => {
-            const count = masteryData[key] ?? 0;
-            return (
-              <KeyCap
-                key={key}
-                label={key}
-                isActive={normalizedActive === key}
-                isHint={normalizedHint === key}
-                pressCount={count}
-                rowColor={ROW_COLORS[rowIdx]}
-                activeShadow={ROW_ACTIVE_SHADOW[rowIdx]}
-              />
-            );
-          })}
+          {row.map((key) => (
+            <KeyCap
+              key={key}
+              label={key}
+              isActive={normalizedActive === key}
+              isHint={normalizedHint === key}
+              mastery={masteryData[key] ?? 0}
+              rowColor={ROW_COLORS[rowIdx]}
+              activeShadow={ROW_ACTIVE_SHADOW[rowIdx]}
+            />
+          ))}
         </div>
       ))}
 
@@ -165,10 +163,12 @@ export default function KeyboardVisual({ activeKey, masteryData, hintKey = null,
         className="flex items-center gap-3 mt-1 text-gray-500 font-heading"
         style={{ fontSize: 'clamp(11px, calc(var(--key) * 0.28), 15px)' }}
       >
-        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-gray-300 inline-block" />New</span>
-        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-sunny-400 inline-block" />Learning</span>
-        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-orange-400 inline-block" />Practiced</span>
-        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-grass-500 inline-block" />Mastered</span>
+        {([1, 2, 3] as MasteryLevel[]).map((level) => (
+          <span key={level} className="flex items-center gap-1">
+            <span className={`w-2 h-2 rounded-full inline-block ${MASTERY_DOT_COLORS[level]}`} />
+            {MASTERY_DOT_LABELS[level]}
+          </span>
+        ))}
       </div>
     </div>
   );
